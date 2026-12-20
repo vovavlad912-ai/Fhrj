@@ -1,0 +1,1685 @@
+name: Build PopEmulator APK
+
+# Весь проект (Kotlin-код, ресурсы, SVG-иконки) находится в этом файле.
+# Workflow сам создаёт все файлы приложения и собирает APK.
+# Положите файл в репозиторий по пути .github/workflows/build.yml
+
+on:
+  push:
+    branches: [ main, master ]
+    tags: [ 'v*' ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Write Gradle configuration
+        shell: bash
+        run: |
+          mkdir -p "$(dirname 'settings.gradle.kts')"
+          cat > 'settings.gradle.kts' <<'POPEMU_EOF'
+          pluginManagement {
+              repositories {
+                  google {
+                      content {
+                          includeGroupByRegex("com\\.android.*")
+                          includeGroupByRegex("com\\.google.*")
+                          includeGroupByRegex("androidx.*")
+                      }
+                  }
+                  mavenCentral()
+                  gradlePluginPortal()
+              }
+          }
+
+          dependencyResolutionManagement {
+              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+          }
+
+          rootProject.name = "PopEmulator"
+          include(":app")
+          POPEMU_EOF
+          mkdir -p "$(dirname 'build.gradle.kts')"
+          cat > 'build.gradle.kts' <<'POPEMU_EOF'
+          plugins {
+              id("com.android.application") version "8.7.2" apply false
+              id("org.jetbrains.kotlin.android") version "2.0.21" apply false
+              id("org.jetbrains.kotlin.plugin.compose") version "2.0.21" apply false
+          }
+          POPEMU_EOF
+          mkdir -p "$(dirname 'gradle.properties')"
+          cat > 'gradle.properties' <<'POPEMU_EOF'
+          org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8
+          org.gradle.parallel=true
+          org.gradle.caching=true
+          android.useAndroidX=true
+          android.nonTransitiveRClass=true
+          kotlin.code.style=official
+          POPEMU_EOF
+          mkdir -p "$(dirname 'app/build.gradle.kts')"
+          cat > 'app/build.gradle.kts' <<'POPEMU_EOF'
+          import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+
+          plugins {
+              id("com.android.application")
+              id("org.jetbrains.kotlin.android")
+              id("org.jetbrains.kotlin.plugin.compose")
+          }
+
+          android {
+              namespace = "com.popemulator.app"
+              compileSdk = 35
+
+              defaultConfig {
+                  applicationId = "com.popemulator.app"
+                  minSdk = 26
+                  targetSdk = 35
+                  versionCode = 1
+                  versionName = "1.0.0"
+              }
+
+              buildTypes {
+                  release {
+                      isMinifyEnabled = false
+                      // Подпись debug-ключом, чтобы release-APK тоже можно было установить
+                      signingConfig = signingConfigs.getByName("debug")
+                  }
+              }
+
+              compileOptions {
+                  sourceCompatibility = JavaVersion.VERSION_17
+                  targetCompatibility = JavaVersion.VERSION_17
+              }
+
+              buildFeatures {
+                  compose = true
+              }
+
+              lint {
+                  abortOnError = false
+                  checkReleaseBuilds = false
+              }
+
+              packaging {
+                  resources {
+                      excludes += "/META-INF/{AL2.0,LGPL2.1}"
+                  }
+              }
+          }
+
+          kotlin {
+              compilerOptions {
+                  jvmTarget.set(JvmTarget.JVM_17)
+              }
+          }
+
+          dependencies {
+              implementation(platform("androidx.compose:compose-bom:2024.10.01"))
+
+              implementation("androidx.core:core-ktx:1.13.1")
+              implementation("androidx.activity:activity-compose:1.9.3")
+              implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
+              implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
+              implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
+
+              implementation("androidx.compose.ui:ui")
+              implementation("androidx.compose.ui:ui-graphics")
+              implementation("androidx.compose.foundation:foundation")
+              implementation("androidx.compose.material3:material3")
+          }
+          POPEMU_EOF
+
+      - name: Write manifest and resources
+        shell: bash
+        run: |
+          mkdir -p "$(dirname 'app/src/main/AndroidManifest.xml')"
+          cat > 'app/src/main/AndroidManifest.xml' <<'POPEMU_EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+              <application
+                  android:allowBackup="false"
+                  android:enableOnBackInvokedCallback="true"
+                  android:icon="@mipmap/ic_launcher"
+                  android:roundIcon="@mipmap/ic_launcher"
+                  android:label="@string/app_name"
+                  android:supportsRtl="true"
+                  android:theme="@style/Theme.PopEmulator">
+
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true"
+                      android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode"
+                      android:windowSoftInputMode="adjustResize">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+              </application>
+
+          </manifest>
+          POPEMU_EOF
+          mkdir -p "$(dirname 'app/src/main/res/drawable/ic_add.xml')"
+          cat > 'app/src/main/res/drawable/ic_add.xml' <<'POPEMU_EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="24dp"
+              android:height="24dp"
+              android:viewportWidth="24"
+              android:viewportHeight="24">
+              <path
+                  android:fillColor="#FF000000"
+                  android:pathData="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z" />
+          </vector>
+          POPEMU_EOF
+          mkdir -p "$(dirname 'app/src/main/res/drawable/ic_close.xml')"
+          cat > 'app/src/main/res/drawable/ic_close.xml' <<'POPEMU_EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="24dp"
+              android:height="24dp"
+              android:viewportWidth="24"
+              android:viewportHeight="24">
+              <path
+                  android:fillColor="#FF000000"
+                  android:pathData="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z" />
+          </vector>
+          POPEMU_EOF
+          mkdir -p "$(dirname 'app/src/main/res/drawable/ic_delete.xml')"
+          cat > 'app/src/main/res/drawable/ic_delete.xml' <<'POPEMU_EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="24dp"
+              android:height="24dp"
+              android:viewportWidth="24"
+              android:viewportHeight="24">
+              <path
+                  android:fillColor="#FF000000"
+                  android:pathData="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z" />
+          </vector>
+          POPEMU_EOF
+          mkdir -p "$(dirname 'app/src/main/res/drawable/ic_exit.xml')"
+          cat > 'app/src/main/res/drawable/ic_exit.xml' <<'POPEMU_EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="24dp"
+              android:height="24dp"
+              android:viewportWidth="24"
+              android:viewportHeight="24">
+              <path
+                  android:fillColor="#FF000000"
+                  android:pathData="M10.09 15.59L11.5 17l5-5-5-5-1.41 1.41L12.67 11H3v2h9.67l-2.58 2.59zM19 3H5c-1.11 0-2 .9-2 2v4h2V5h14v14H5v-4H3v4c0 1.1.89 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2z" />
+          </vector>
+          POPEMU_EOF
+          mkdir -p "$(dirname 'app/src/main/res/drawable/ic_firmware.xml')"
+          cat > 'app/src/main/res/drawable/ic_firmware.xml' <<'POPEMU_EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="24dp"
+              android:height="24dp"
+              android:viewportWidth="24"
+              android:viewportHeight="24">
+              <path
+                  android:fillColor="#FF000000"
+                  android:pathData="M15 9H9v6h6V9zm-2 4h-2v-2h2v2zm8-2V9h-2V7c0-1.1-.9-2-2-2h-2V3h-2v2h-2V3H9v2H7c-1.1 0-2 .9-2 2v2H3v2h2v2H3v2h2v2c0 1.1.9 2 2 2h2v2h2v-2h2v2h2v-2h2c1.1 0 2-.9 2-2v-2h2v-2h-2v-2h2zm-4 6H7V7h10v10z" />
+          </vector>
+          POPEMU_EOF
+          mkdir -p "$(dirname 'app/src/main/res/drawable/ic_folder.xml')"
+          cat > 'app/src/main/res/drawable/ic_folder.xml' <<'POPEMU_EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="24dp"
+              android:height="24dp"
+              android:viewportWidth="24"
+              android:viewportHeight="24">
+              <path
+                  android:fillColor="#FF000000"
+                  android:pathData="M10 4H4c-1.1 0-1.99.9-1.99 2L2 18c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z" />
+          </vector>
+          POPEMU_EOF
+          mkdir -p "$(dirname 'app/src/main/res/drawable/ic_info.xml')"
+          cat > 'app/src/main/res/drawable/ic_info.xml' <<'POPEMU_EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="24dp"
+              android:height="24dp"
+              android:viewportWidth="24"
+              android:viewportHeight="24">
+              <path
+                  android:fillColor="#FF000000"
+                  android:pathData="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 15h-2v-6h2v6zm0-8h-2V7h2v2z" />
+          </vector>
+          POPEMU_EOF
+          mkdir -p "$(dirname 'app/src/main/res/drawable/ic_launcher_foreground.xml')"
+          cat > 'app/src/main/res/drawable/ic_launcher_foreground.xml' <<'POPEMU_EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="108dp"
+              android:height="108dp"
+              android:viewportWidth="108"
+              android:viewportHeight="108">
+              <!-- корпус телефона -->
+              <path
+                  android:fillColor="#FFFFFFFF"
+                  android:pathData="M40,28h28a6,6 0 0 1 6,6v40a6,6 0 0 1 -6,6h-28a6,6 0 0 1 -6,-6v-40a6,6 0 0 1 6,-6z" />
+              <!-- экран -->
+              <path
+                  android:fillColor="#FF6750A4"
+                  android:pathData="M42,36h24a2,2 0 0 1 2,2v32a2,2 0 0 1 -2,2h-24a2,2 0 0 1 -2,-2v-32a2,2 0 0 1 2,-2z" />
+              <!-- кнопка запуска -->
+              <path
+                  android:fillColor="#FFFFFFFF"
+                  android:pathData="M50,47l12,7l-12,7z" />
+          </vector>
+          POPEMU_EOF
+          mkdir -p "$(dirname 'app/src/main/res/drawable/ic_launcher_monochrome.xml')"
+          cat > 'app/src/main/res/drawable/ic_launcher_monochrome.xml' <<'POPEMU_EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="108dp"
+              android:height="108dp"
+              android:viewportWidth="108"
+              android:viewportHeight="108">
+              <!-- рамка телефона: внешний контур минус экран -->
+              <path
+                  android:fillColor="#FF000000"
+                  android:fillType="evenOdd"
+                  android:pathData="M40,28h28a6,6 0 0 1 6,6v40a6,6 0 0 1 -6,6h-28a6,6 0 0 1 -6,-6v-40a6,6 0 0 1 6,-6z M42,36h24a2,2 0 0 1 2,2v32a2,2 0 0 1 -2,2h-24a2,2 0 0 1 -2,-2v-32a2,2 0 0 1 2,-2z" />
+              <path
+                  android:fillColor="#FF000000"
+                  android:pathData="M50,47l12,7l-12,7z" />
+          </vector>
+          POPEMU_EOF
+          mkdir -p "$(dirname 'app/src/main/res/drawable/ic_more_vert.xml')"
+          cat > 'app/src/main/res/drawable/ic_more_vert.xml' <<'POPEMU_EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="24dp"
+              android:height="24dp"
+              android:viewportWidth="24"
+              android:viewportHeight="24">
+              <path
+                  android:fillColor="#FF000000"
+                  android:pathData="M12 8c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2zm0 2c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm0 6c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2z" />
+          </vector>
+          POPEMU_EOF
+          mkdir -p "$(dirname 'app/src/main/res/drawable/ic_phone.xml')"
+          cat > 'app/src/main/res/drawable/ic_phone.xml' <<'POPEMU_EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="24dp"
+              android:height="24dp"
+              android:viewportWidth="24"
+              android:viewportHeight="24">
+              <path
+                  android:fillColor="#FF000000"
+                  android:pathData="M17 1.01L7 1c-1.1 0-2 .9-2 2v18c0 1.1.9 2 2 2h10c1.1 0 2-.9 2-2V3c0-1.1-.9-1.99-2-1.99zM17 19H7V5h10v14z" />
+          </vector>
+          POPEMU_EOF
+          mkdir -p "$(dirname 'app/src/main/res/drawable/ic_restart.xml')"
+          cat > 'app/src/main/res/drawable/ic_restart.xml' <<'POPEMU_EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="24dp"
+              android:height="24dp"
+              android:viewportWidth="24"
+              android:viewportHeight="24">
+              <path
+                  android:fillColor="#FF000000"
+                  android:pathData="M12 5V2L8 6l4 4V7c3.31 0 6 2.69 6 6 0 2.97-2.17 5.43-5 5.91v2.02c3.95-.49 7-3.85 7-7.93 0-4.42-3.58-8-8-8zm-6 8c0-1.65.67-3.15 1.76-4.24L6.34 7.34C4.9 8.79 4 10.79 4 13c0 4.08 3.05 7.44 7 7.93v-2.02c-2.83-.48-5-2.94-5-5.91z" />
+          </vector>
+          POPEMU_EOF
+          mkdir -p "$(dirname 'app/src/main/res/drawable/ic_rom.xml')"
+          cat > 'app/src/main/res/drawable/ic_rom.xml' <<'POPEMU_EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="24dp"
+              android:height="24dp"
+              android:viewportWidth="24"
+              android:viewportHeight="24">
+              <path
+                  android:fillColor="#FF000000"
+                  android:pathData="M14 2H6c-1.1 0-1.99.9-1.99 2L4 20c0 1.1.89 2 1.99 2H18c1.1 0 2-.9 2-2V8l-6-6zm2 16H8v-2h8v2zm0-4H8v-2h8v2zm-3-5V3.5L18.5 9H13z" />
+          </vector>
+          POPEMU_EOF
+          mkdir -p "$(dirname 'app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml')"
+          cat > 'app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml' <<'POPEMU_EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+              <background android:drawable="@color/ic_launcher_background" />
+              <foreground android:drawable="@drawable/ic_launcher_foreground" />
+              <monochrome android:drawable="@drawable/ic_launcher_monochrome" />
+          </adaptive-icon>
+          POPEMU_EOF
+          mkdir -p "$(dirname 'app/src/main/res/values-night/colors.xml')"
+          cat > 'app/src/main/res/values-night/colors.xml' <<'POPEMU_EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <color name="window_background">#FF1C1B1F</color>
+          </resources>
+          POPEMU_EOF
+          mkdir -p "$(dirname 'app/src/main/res/values-night/themes.xml')"
+          cat > 'app/src/main/res/values-night/themes.xml' <<'POPEMU_EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <style name="Theme.PopEmulator" parent="android:Theme.Material.NoActionBar">
+                  <item name="android:windowBackground">@color/window_background</item>
+                  <item name="android:statusBarColor">@android:color/transparent</item>
+                  <item name="android:navigationBarColor">@android:color/transparent</item>
+              </style>
+          </resources>
+          POPEMU_EOF
+          mkdir -p "$(dirname 'app/src/main/res/values/colors.xml')"
+          cat > 'app/src/main/res/values/colors.xml' <<'POPEMU_EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <color name="window_background">#FFFFFBFE</color>
+              <color name="ic_launcher_background">#FF6750A4</color>
+          </resources>
+          POPEMU_EOF
+          mkdir -p "$(dirname 'app/src/main/res/values/strings.xml')"
+          cat > 'app/src/main/res/values/strings.xml' <<'POPEMU_EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <string name="app_name">PopEmulator</string>
+          </resources>
+          POPEMU_EOF
+          mkdir -p "$(dirname 'app/src/main/res/values/themes.xml')"
+          cat > 'app/src/main/res/values/themes.xml' <<'POPEMU_EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <style name="Theme.PopEmulator" parent="android:Theme.Material.Light.NoActionBar">
+                  <item name="android:windowBackground">@color/window_background</item>
+                  <item name="android:statusBarColor">@android:color/transparent</item>
+                  <item name="android:navigationBarColor">@android:color/transparent</item>
+              </style>
+          </resources>
+          POPEMU_EOF
+
+      - name: Write Kotlin sources
+        shell: bash
+        run: |
+          mkdir -p "$(dirname 'app/src/main/java/com/popemulator/app/LibraryViewModel.kt')"
+          cat > 'app/src/main/java/com/popemulator/app/LibraryViewModel.kt' <<'POPEMU_EOF'
+          package com.popemulator.app
+
+          import android.app.Application
+          import android.net.Uri
+          import androidx.compose.runtime.getValue
+          import androidx.compose.runtime.mutableStateOf
+          import androidx.compose.runtime.setValue
+          import androidx.lifecycle.AndroidViewModel
+          import androidx.lifecycle.viewModelScope
+          import com.popemulator.app.data.Category
+          import com.popemulator.app.data.ImageItem
+          import com.popemulator.app.data.ImportException
+          import com.popemulator.app.data.Library
+          import kotlinx.coroutines.CancellationException
+          import kotlinx.coroutines.Dispatchers
+          import kotlinx.coroutines.launch
+          import kotlinx.coroutines.withContext
+          import java.io.File
+
+          class LibraryViewModel(application: Application) : AndroidViewModel(application) {
+
+              private val library = Library(application)
+
+              var items by mutableStateOf<List<ImageItem>>(emptyList())
+                  private set
+
+              /** null — ничего не копируется, отрицательное — прогресс неизвестен, 0..1 — доля. */
+              var importProgress by mutableStateOf<Float?>(null)
+                  private set
+
+              var message by mutableStateOf<String?>(null)
+                  private set
+
+              init {
+                  viewModelScope.launch {
+                      items = withContext(Dispatchers.IO) { library.load() }
+                  }
+              }
+
+              fun consumeMessage() {
+                  message = null
+              }
+
+              fun fileOf(item: ImageItem): File = library.fileOf(item)
+
+              fun addFile(uri: Uri, category: Category) {
+                  if (importProgress != null) return
+                  importProgress = -1f
+                  viewModelScope.launch {
+                      try {
+                          val added = withContext(Dispatchers.IO) {
+                              library.addFromUri(uri, category) { progress -> importProgress = progress }
+                          }
+                          items = withContext(Dispatchers.IO) { library.load() }
+                          message = "Добавлено: ${added.displayName}"
+                      } catch (e: CancellationException) {
+                          throw e
+                      } catch (e: ImportException) {
+                          message = e.message
+                      } catch (e: Exception) {
+                          message = "Не удалось добавить файл"
+                      } finally {
+                          importProgress = null
+                      }
+                  }
+              }
+
+              fun delete(item: ImageItem) {
+                  viewModelScope.launch {
+                      items = withContext(Dispatchers.IO) {
+                          library.delete(item)
+                          library.load()
+                      }
+                  }
+              }
+          }
+          POPEMU_EOF
+          mkdir -p "$(dirname 'app/src/main/java/com/popemulator/app/MainActivity.kt')"
+          cat > 'app/src/main/java/com/popemulator/app/MainActivity.kt' <<'POPEMU_EOF'
+          package com.popemulator.app
+
+          import android.os.Bundle
+          import androidx.activity.ComponentActivity
+          import androidx.activity.compose.setContent
+          import androidx.activity.enableEdgeToEdge
+          import com.popemulator.app.ui.PopEmulatorApp
+          import com.popemulator.app.ui.theme.PopEmulatorTheme
+
+          class MainActivity : ComponentActivity() {
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  super.onCreate(savedInstanceState)
+                  enableEdgeToEdge()
+                  setContent {
+                      PopEmulatorTheme {
+                          PopEmulatorApp()
+                      }
+                  }
+              }
+          }
+          POPEMU_EOF
+          mkdir -p "$(dirname 'app/src/main/java/com/popemulator/app/data/ImageItem.kt')"
+          cat > 'app/src/main/java/com/popemulator/app/data/ImageItem.kt' <<'POPEMU_EOF'
+          package com.popemulator.app.data
+
+          enum class Category(val key: String) {
+              ROM("rom"),
+              FIRMWARE("firmware");
+
+              companion object {
+                  fun fromKey(key: String?): Category = entries.firstOrNull { it.key == key } ?: ROM
+              }
+          }
+
+          data class ImageItem(
+              val id: String,
+              val displayName: String,
+              val category: Category,
+              val sizeBytes: Long,
+              val addedAt: Long,
+          )
+          POPEMU_EOF
+          mkdir -p "$(dirname 'app/src/main/java/com/popemulator/app/data/Library.kt')"
+          cat > 'app/src/main/java/com/popemulator/app/data/Library.kt' <<'POPEMU_EOF'
+          package com.popemulator.app.data
+
+          import android.content.Context
+          import android.net.Uri
+          import android.provider.OpenableColumns
+          import org.json.JSONArray
+          import org.json.JSONObject
+          import java.io.File
+          import java.util.UUID
+          import java.util.zip.ZipFile
+
+          class ImportException(message: String) : Exception(message)
+
+          /** Хранит добавленные ZIP-файлы во внутренней памяти приложения и список в library.json. */
+          class Library(private val context: Context) {
+
+              private val imagesDir = File(context.filesDir, "images").apply { mkdirs() }
+              private val indexFile = File(context.filesDir, "library.json")
+
+              fun fileOf(item: ImageItem): File = File(imagesDir, "${item.id}.zip")
+
+              fun load(): List<ImageItem> {
+                  if (!indexFile.exists()) return emptyList()
+                  return try {
+                      val array = JSONArray(indexFile.readText())
+                      val result = ArrayList<ImageItem>()
+                      for (i in 0 until array.length()) {
+                          val o = array.getJSONObject(i)
+                          val item = ImageItem(
+                              id = o.getString("id"),
+                              displayName = o.getString("name"),
+                              category = Category.fromKey(o.optString("category")),
+                              sizeBytes = o.optLong("size"),
+                              addedAt = o.optLong("added"),
+                          )
+                          if (fileOf(item).exists()) result.add(item)
+                      }
+                      result
+                  } catch (e: Exception) {
+                      emptyList()
+                  }
+              }
+
+              private fun save(items: List<ImageItem>) {
+                  val array = JSONArray()
+                  for (it in items) {
+                      array.put(
+                          JSONObject()
+                              .put("id", it.id)
+                              .put("name", it.displayName)
+                              .put("category", it.category.key)
+                              .put("size", it.sizeBytes)
+                              .put("added", it.addedAt)
+                      )
+                  }
+                  val tmp = File(context.filesDir, "library.json.tmp")
+                  tmp.writeText(array.toString())
+                  if (!tmp.renameTo(indexFile)) {
+                      indexFile.writeText(array.toString())
+                      tmp.delete()
+                  }
+              }
+
+              /** Копирует выбранный файл в память приложения. Принимает только настоящие ZIP-архивы. */
+              fun addFromUri(uri: Uri, category: Category, onProgress: (Float) -> Unit): ImageItem {
+                  val resolver = context.contentResolver
+
+                  var name = "image.zip"
+                  var declaredSize = -1L
+                  resolver.query(
+                      uri,
+                      arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE),
+                      null,
+                      null,
+                      null,
+                  )?.use { cursor ->
+                      if (cursor.moveToFirst()) {
+                          val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                          val sizeIndex = cursor.getColumnIndex(OpenableColumns.SIZE)
+                          if (nameIndex >= 0 && !cursor.isNull(nameIndex)) name = cursor.getString(nameIndex)
+                          if (sizeIndex >= 0 && !cursor.isNull(sizeIndex)) declaredSize = cursor.getLong(sizeIndex)
+                      }
+                  }
+
+                  if (!name.endsWith(".zip", ignoreCase = true)) {
+                      throw ImportException("Можно добавлять только файлы .zip")
+                  }
+
+                  val id = UUID.randomUUID().toString()
+                  val target = File(imagesDir, "$id.zip")
+                  val partial = File(imagesDir, "$id.part")
+
+                  try {
+                      val input = resolver.openInputStream(uri)
+                          ?: throw ImportException("Не удалось открыть файл")
+                      input.use { source ->
+                          partial.outputStream().buffered().use { sink ->
+                              val buffer = ByteArray(256 * 1024)
+                              var copied = 0L
+                              while (true) {
+                                  val read = source.read(buffer)
+                                  if (read < 0) break
+                                  sink.write(buffer, 0, read)
+                                  copied += read
+                                  if (declaredSize > 0) {
+                                      onProgress((copied.toDouble() / declaredSize).toFloat().coerceIn(0f, 1f))
+                                  }
+                              }
+                          }
+                      }
+
+                      val entries = try {
+                          ZipFile(partial).use { it.size() }
+                      } catch (e: Exception) {
+                          throw ImportException("Файл повреждён или это не ZIP-архив")
+                      }
+                      if (entries == 0) throw ImportException("ZIP-архив пуст")
+
+                      if (!partial.renameTo(target)) throw ImportException("Не удалось сохранить файл")
+                  } catch (e: Exception) {
+                      partial.delete()
+                      target.delete()
+                      throw if (e is ImportException) e else ImportException("Ошибка копирования: ${e.message ?: "неизвестная"}")
+                  }
+
+                  val item = ImageItem(
+                      id = id,
+                      displayName = name,
+                      category = category,
+                      sizeBytes = target.length(),
+                      addedAt = System.currentTimeMillis(),
+                  )
+                  save(load() + item)
+                  return item
+              }
+
+              fun delete(item: ImageItem) {
+                  fileOf(item).delete()
+                  save(load().filterNot { it.id == item.id })
+              }
+          }
+          POPEMU_EOF
+          mkdir -p "$(dirname 'app/src/main/java/com/popemulator/app/data/RomInspector.kt')"
+          cat > 'app/src/main/java/com/popemulator/app/data/RomInspector.kt' <<'POPEMU_EOF'
+          package com.popemulator.app.data
+
+          import java.io.File
+          import java.util.zip.ZipEntry
+          import java.util.zip.ZipFile
+
+          data class RomInfo(
+              val entryCount: Int,
+              val entries: List<String>,
+              val props: Map<String, String>,
+              val hasUpdateBinary: Boolean,
+              val hasPayload: Boolean,
+              val hasSystemImage: Boolean,
+              val hasBootImage: Boolean,
+          ) {
+              val androidVersion: String?
+                  get() = props["ro.build.version.release"] ?: props["ro.system.build.version.release"]
+
+              val model: String?
+                  get() = props["ro.product.model"] ?: props["ro.product.system.model"] ?: props["ro.product.device"]
+
+              val manufacturer: String?
+                  get() = props["ro.product.manufacturer"] ?: props["ro.product.system.manufacturer"]
+
+              val buildId: String?
+                  get() = props["ro.build.display.id"] ?: props["ro.build.id"]
+          }
+
+          /** Читает содержимое ZIP: список файлов и свойства из build.prop (если он есть). */
+          object RomInspector {
+
+              private const val MAX_NAMES = 500
+              private const val MAX_PROP_LINES = 3000
+
+              private val wantedProps = setOf(
+                  "ro.build.version.release",
+                  "ro.system.build.version.release",
+                  "ro.build.display.id",
+                  "ro.build.id",
+                  "ro.product.model",
+                  "ro.product.system.model",
+                  "ro.product.manufacturer",
+                  "ro.product.system.manufacturer",
+                  "ro.product.device",
+              )
+
+              fun inspect(file: File): RomInfo {
+                  ZipFile(file).use { zip ->
+                      val names = ArrayList<String>()
+                      var count = 0
+                      var hasUpdate = false
+                      var hasPayload = false
+                      var hasSystem = false
+                      var hasBoot = false
+                      var propEntry: ZipEntry? = null
+
+                      val enumeration = zip.entries()
+                      while (enumeration.hasMoreElements()) {
+                          val entry = enumeration.nextElement()
+                          count++
+                          val name = entry.name
+                          if (names.size < MAX_NAMES) names.add(name)
+
+                          val lower = name.lowercase()
+                          if (lower.endsWith("update-binary")) hasUpdate = true
+                          if (lower.endsWith("payload.bin")) hasPayload = true
+                          if (lower.startsWith("system/") || lower.contains("system.new.dat") || lower.endsWith("system.img")) {
+                              hasSystem = true
+                          }
+                          if (lower.endsWith("boot.img")) hasBoot = true
+
+                          if (!entry.isDirectory && lower.endsWith("build.prop")) {
+                              val current = propEntry
+                              if (current == null || name.length < current.name.length) propEntry = entry
+                          }
+                      }
+
+                      val props = LinkedHashMap<String, String>()
+                      val chosen = propEntry
+                      if (chosen != null) {
+                          try {
+                              zip.getInputStream(chosen).bufferedReader().useLines { lines ->
+                                  for (raw in lines.take(MAX_PROP_LINES)) {
+                                      val line = raw.trim()
+                                      if (line.startsWith("#") || !line.contains('=')) continue
+                                      val key = line.substringBefore('=').trim()
+                                      if (key in wantedProps) props[key] = line.substringAfter('=').trim()
+                                  }
+                              }
+                          } catch (e: Exception) {
+                              // build.prop не прочитался — просто показываем то, что есть
+                          }
+                      }
+
+                      return RomInfo(
+                          entryCount = count,
+                          entries = names,
+                          props = props,
+                          hasUpdateBinary = hasUpdate,
+                          hasPayload = hasPayload,
+                          hasSystemImage = hasSystem,
+                          hasBootImage = hasBoot,
+                      )
+                  }
+              }
+          }
+          POPEMU_EOF
+          mkdir -p "$(dirname 'app/src/main/java/com/popemulator/app/ui/App.kt')"
+          cat > 'app/src/main/java/com/popemulator/app/ui/App.kt' <<'POPEMU_EOF'
+          package com.popemulator.app.ui
+
+          import androidx.compose.runtime.Composable
+          import androidx.compose.runtime.getValue
+          import androidx.compose.runtime.mutableStateOf
+          import androidx.compose.runtime.saveable.rememberSaveable
+          import androidx.compose.runtime.setValue
+          import androidx.lifecycle.viewmodel.compose.viewModel
+          import com.popemulator.app.LibraryViewModel
+
+          @Composable
+          fun PopEmulatorApp(vm: LibraryViewModel = viewModel()) {
+              var runningId by rememberSaveable { mutableStateOf<String?>(null) }
+              val running = vm.items.firstOrNull { it.id == runningId }
+
+              if (running != null) {
+                  PhoneScreen(
+                      item = running,
+                      file = vm.fileOf(running),
+                      onExit = { runningId = null },
+                  )
+              } else {
+                  LibraryScreen(
+                      vm = vm,
+                      onRun = { runningId = it.id },
+                  )
+              }
+          }
+          POPEMU_EOF
+          mkdir -p "$(dirname 'app/src/main/java/com/popemulator/app/ui/Format.kt')"
+          cat > 'app/src/main/java/com/popemulator/app/ui/Format.kt' <<'POPEMU_EOF'
+          package com.popemulator.app.ui
+
+          import java.text.DateFormat
+          import java.util.Date
+          import java.util.Locale
+
+          fun formatSize(bytes: Long): String {
+              val units = arrayOf("Б", "КБ", "МБ", "ГБ", "ТБ")
+              var value = bytes.toDouble()
+              var index = 0
+              while (value >= 1024 && index < units.lastIndex) {
+                  value /= 1024
+                  index++
+              }
+              return if (index == 0) "$bytes Б" else String.format(Locale.getDefault(), "%.1f %s", value, units[index])
+          }
+
+          fun formatDate(millis: Long): String =
+              DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(millis))
+          POPEMU_EOF
+          mkdir -p "$(dirname 'app/src/main/java/com/popemulator/app/ui/LibraryScreen.kt')"
+          cat > 'app/src/main/java/com/popemulator/app/ui/LibraryScreen.kt' <<'POPEMU_EOF'
+          package com.popemulator.app.ui
+
+          import androidx.activity.compose.rememberLauncherForActivityResult
+          import androidx.activity.result.contract.ActivityResultContracts
+          import androidx.compose.foundation.background
+          import androidx.compose.foundation.layout.Arrangement
+          import androidx.compose.foundation.layout.Box
+          import androidx.compose.foundation.layout.Column
+          import androidx.compose.foundation.layout.PaddingValues
+          import androidx.compose.foundation.layout.Spacer
+          import androidx.compose.foundation.layout.fillMaxSize
+          import androidx.compose.foundation.layout.fillMaxWidth
+          import androidx.compose.foundation.layout.height
+          import androidx.compose.foundation.layout.padding
+          import androidx.compose.foundation.layout.size
+          import androidx.compose.foundation.lazy.LazyColumn
+          import androidx.compose.foundation.lazy.items
+          import androidx.compose.foundation.shape.CircleShape
+          import androidx.compose.material3.AlertDialog
+          import androidx.compose.material3.Card
+          import androidx.compose.material3.CardDefaults
+          import androidx.compose.material3.ExperimentalMaterial3Api
+          import androidx.compose.material3.ExtendedFloatingActionButton
+          import androidx.compose.material3.Icon
+          import androidx.compose.material3.IconButton
+          import androidx.compose.material3.LargeTopAppBar
+          import androidx.compose.material3.LinearProgressIndicator
+          import androidx.compose.material3.ListItem
+          import androidx.compose.material3.ListItemDefaults
+          import androidx.compose.material3.MaterialTheme
+          import androidx.compose.material3.Scaffold
+          import androidx.compose.material3.SnackbarHost
+          import androidx.compose.material3.SnackbarHostState
+          import androidx.compose.material3.Tab
+          import androidx.compose.material3.TabRow
+          import androidx.compose.material3.Text
+          import androidx.compose.material3.TextButton
+          import androidx.compose.material3.TopAppBarDefaults
+          import androidx.compose.runtime.Composable
+          import androidx.compose.runtime.LaunchedEffect
+          import androidx.compose.runtime.getValue
+          import androidx.compose.runtime.mutableIntStateOf
+          import androidx.compose.runtime.mutableStateOf
+          import androidx.compose.runtime.remember
+          import androidx.compose.runtime.saveable.rememberSaveable
+          import androidx.compose.runtime.setValue
+          import androidx.compose.ui.Alignment
+          import androidx.compose.ui.Modifier
+          import androidx.compose.ui.draw.clip
+          import androidx.compose.ui.graphics.Color
+          import androidx.compose.ui.input.nestedscroll.nestedScroll
+          import androidx.compose.ui.res.painterResource
+          import androidx.compose.ui.text.style.TextAlign
+          import androidx.compose.ui.text.style.TextOverflow
+          import androidx.compose.ui.unit.dp
+          import com.popemulator.app.LibraryViewModel
+          import com.popemulator.app.R
+          import com.popemulator.app.data.Category
+          import com.popemulator.app.data.ImageItem
+
+          // Разрешаем только ZIP; расширение .zip и структура архива проверяются ещё раз при добавлении.
+          private val ZipMimeTypes = arrayOf(
+              "application/zip",
+              "application/x-zip-compressed",
+              "application/x-zip",
+              "application/octet-stream",
+          )
+
+          @OptIn(ExperimentalMaterial3Api::class)
+          @Composable
+          fun LibraryScreen(vm: LibraryViewModel, onRun: (ImageItem) -> Unit) {
+              var tab by rememberSaveable { mutableIntStateOf(0) }
+              val category = if (tab == 0) Category.ROM else Category.FIRMWARE
+              val snackbarHostState = remember { SnackbarHostState() }
+              var pendingDelete by remember { mutableStateOf<ImageItem?>(null) }
+              val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+
+              val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+                  if (uri != null) vm.addFile(uri, category)
+              }
+
+              LaunchedEffect(vm.message) {
+                  val text = vm.message
+                  if (text != null) {
+                      snackbarHostState.showSnackbar(text)
+                      vm.consumeMessage()
+                  }
+              }
+
+              Scaffold(
+                  modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
+                  topBar = {
+                      LargeTopAppBar(
+                          title = { Text("PopEmulator") },
+                          scrollBehavior = scrollBehavior,
+                      )
+                  },
+                  floatingActionButton = {
+                      ExtendedFloatingActionButton(
+                          onClick = { if (vm.importProgress == null) picker.launch(ZipMimeTypes) },
+                          icon = { Icon(painterResource(R.drawable.ic_add), contentDescription = null) },
+                          text = { Text("Добавить ZIP") },
+                      )
+                  },
+                  snackbarHost = { SnackbarHost(snackbarHostState) },
+              ) { padding ->
+                  Column(Modifier.padding(padding).fillMaxSize()) {
+                      TabRow(selectedTabIndex = tab) {
+                          Tab(
+                              selected = tab == 0,
+                              onClick = { tab = 0 },
+                              text = { Text("ROM") },
+                              icon = { Icon(painterResource(R.drawable.ic_rom), contentDescription = null) },
+                          )
+                          Tab(
+                              selected = tab == 1,
+                              onClick = { tab = 1 },
+                              text = { Text("Прошивки") },
+                              icon = { Icon(painterResource(R.drawable.ic_firmware), contentDescription = null) },
+                          )
+                      }
+
+                      val progress = vm.importProgress
+                      if (progress != null) {
+                          if (progress < 0f) {
+                              LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                          } else {
+                              LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
+                          }
+                      }
+
+                      val shown = vm.items
+                          .filter { it.category == category }
+                          .sortedByDescending { it.addedAt }
+
+                      if (shown.isEmpty()) {
+                          EmptyState(category)
+                      } else {
+                          LazyColumn(
+                              contentPadding = PaddingValues(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 96.dp),
+                              verticalArrangement = Arrangement.spacedBy(8.dp),
+                          ) {
+                              items(shown, key = { it.id }) { item ->
+                                  ImageCard(
+                                      item = item,
+                                      onRun = { onRun(item) },
+                                      onDelete = { pendingDelete = item },
+                                  )
+                              }
+                          }
+                      }
+                  }
+              }
+
+              pendingDelete?.let { item ->
+                  AlertDialog(
+                      onDismissRequest = { pendingDelete = null },
+                      title = { Text("Удалить файл?") },
+                      text = { Text(item.displayName) },
+                      confirmButton = {
+                          TextButton(onClick = {
+                              vm.delete(item)
+                              pendingDelete = null
+                          }) { Text("Удалить") }
+                      },
+                      dismissButton = {
+                          TextButton(onClick = { pendingDelete = null }) { Text("Отмена") }
+                      },
+                  )
+              }
+          }
+
+          @OptIn(ExperimentalMaterial3Api::class)
+          @Composable
+          private fun ImageCard(item: ImageItem, onRun: () -> Unit, onDelete: () -> Unit) {
+              val iconRes = if (item.category == Category.ROM) R.drawable.ic_rom else R.drawable.ic_firmware
+              Card(
+                  onClick = onRun,
+                  shape = MaterialTheme.shapes.extraLarge,
+                  colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+              ) {
+                  ListItem(
+                      colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                      leadingContent = {
+                          Box(
+                              modifier = Modifier
+                                  .size(48.dp)
+                                  .clip(CircleShape)
+                                  .background(MaterialTheme.colorScheme.primaryContainer),
+                              contentAlignment = Alignment.Center,
+                          ) {
+                              Icon(
+                                  painter = painterResource(iconRes),
+                                  contentDescription = null,
+                                  tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                              )
+                          }
+                      },
+                      headlineContent = {
+                          Text(item.displayName, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                      },
+                      supportingContent = {
+                          Text("${formatSize(item.sizeBytes)} · ${formatDate(item.addedAt)}")
+                      },
+                      trailingContent = {
+                          IconButton(onClick = onDelete) {
+                              Icon(painterResource(R.drawable.ic_delete), contentDescription = "Удалить")
+                          }
+                      },
+                  )
+              }
+          }
+
+          @Composable
+          private fun EmptyState(category: Category) {
+              Column(
+                  modifier = Modifier.fillMaxSize().padding(32.dp),
+                  horizontalAlignment = Alignment.CenterHorizontally,
+                  verticalArrangement = Arrangement.Center,
+              ) {
+                  Icon(
+                      painter = painterResource(
+                          if (category == Category.ROM) R.drawable.ic_rom else R.drawable.ic_firmware
+                      ),
+                      contentDescription = null,
+                      modifier = Modifier.size(72.dp),
+                      tint = MaterialTheme.colorScheme.outline,
+                  )
+                  Spacer(Modifier.height(16.dp))
+                  Text(
+                      text = if (category == Category.ROM) "ROM пока нет" else "Прошивок пока нет",
+                      style = MaterialTheme.typography.titleMedium,
+                  )
+                  Spacer(Modifier.height(8.dp))
+                  Text(
+                      text = "Нажмите «Добавить ZIP» и выберите архив .zip",
+                      style = MaterialTheme.typography.bodyMedium,
+                      color = MaterialTheme.colorScheme.onSurfaceVariant,
+                      textAlign = TextAlign.Center,
+                  )
+              }
+          }
+          POPEMU_EOF
+          mkdir -p "$(dirname 'app/src/main/java/com/popemulator/app/ui/PhoneScreen.kt')"
+          cat > 'app/src/main/java/com/popemulator/app/ui/PhoneScreen.kt' <<'POPEMU_EOF'
+          package com.popemulator.app.ui
+
+          import androidx.activity.compose.BackHandler
+          import androidx.compose.animation.core.animateFloatAsState
+          import androidx.compose.foundation.background
+          import androidx.compose.foundation.border
+          import androidx.compose.foundation.clickable
+          import androidx.compose.foundation.layout.Arrangement
+          import androidx.compose.foundation.layout.Box
+          import androidx.compose.foundation.layout.Column
+          import androidx.compose.foundation.layout.Row
+          import androidx.compose.foundation.layout.Spacer
+          import androidx.compose.foundation.layout.aspectRatio
+          import androidx.compose.foundation.layout.fillMaxSize
+          import androidx.compose.foundation.layout.fillMaxWidth
+          import androidx.compose.foundation.layout.height
+          import androidx.compose.foundation.layout.padding
+          import androidx.compose.foundation.layout.size
+          import androidx.compose.foundation.lazy.LazyColumn
+          import androidx.compose.foundation.lazy.items
+          import androidx.compose.foundation.rememberScrollState
+          import androidx.compose.foundation.shape.RoundedCornerShape
+          import androidx.compose.foundation.verticalScroll
+          import androidx.compose.material3.CircularProgressIndicator
+          import androidx.compose.material3.DropdownMenu
+          import androidx.compose.material3.DropdownMenuItem
+          import androidx.compose.material3.ExperimentalMaterial3Api
+          import androidx.compose.material3.Icon
+          import androidx.compose.material3.IconButton
+          import androidx.compose.material3.LinearProgressIndicator
+          import androidx.compose.material3.MaterialTheme
+          import androidx.compose.material3.Scaffold
+          import androidx.compose.material3.Surface
+          import androidx.compose.material3.Text
+          import androidx.compose.material3.TopAppBar
+          import androidx.compose.runtime.Composable
+          import androidx.compose.runtime.LaunchedEffect
+          import androidx.compose.runtime.getValue
+          import androidx.compose.runtime.mutableFloatStateOf
+          import androidx.compose.runtime.mutableIntStateOf
+          import androidx.compose.runtime.mutableLongStateOf
+          import androidx.compose.runtime.mutableStateListOf
+          import androidx.compose.runtime.mutableStateOf
+          import androidx.compose.runtime.remember
+          import androidx.compose.runtime.setValue
+          import androidx.compose.ui.Alignment
+          import androidx.compose.ui.Modifier
+          import androidx.compose.ui.draw.clip
+          import androidx.compose.ui.graphics.Brush
+          import androidx.compose.ui.graphics.Color
+          import androidx.compose.ui.res.painterResource
+          import androidx.compose.ui.text.font.FontFamily
+          import androidx.compose.ui.text.font.FontWeight
+          import androidx.compose.ui.text.style.TextAlign
+          import androidx.compose.ui.text.style.TextOverflow
+          import androidx.compose.ui.unit.dp
+          import androidx.compose.ui.unit.sp
+          import com.popemulator.app.R
+          import com.popemulator.app.data.Category
+          import com.popemulator.app.data.ImageItem
+          import com.popemulator.app.data.RomInfo
+          import com.popemulator.app.data.RomInspector
+          import kotlinx.coroutines.CancellationException
+          import kotlinx.coroutines.Dispatchers
+          import kotlinx.coroutines.delay
+          import kotlinx.coroutines.withContext
+          import java.io.File
+          import java.text.SimpleDateFormat
+          import java.util.Date
+          import java.util.Locale
+
+          private enum class Phase { Off, ShuttingDown, Booting, Ready, Failed }
+
+          private enum class Panel { None, About, Files }
+
+          @OptIn(ExperimentalMaterial3Api::class)
+          @Composable
+          fun PhoneScreen(item: ImageItem, file: File, onExit: () -> Unit) {
+              var menuOpen by remember { mutableStateOf(false) }
+              var bootCount by remember { mutableIntStateOf(0) }
+              var phase by remember { mutableStateOf(Phase.Off) }
+              var progress by remember { mutableFloatStateOf(0f) }
+              var info by remember { mutableStateOf<RomInfo?>(null) }
+              var panel by remember { mutableStateOf(Panel.None) }
+              val log = remember { mutableStateListOf<String>() }
+
+              // Назад: сначала закрываем открытую панель, потом выходим в список
+              BackHandler {
+                  if (panel != Panel.None) panel = Panel.None else onExit()
+              }
+
+              // Последовательность загрузки; перезапускается при каждой перезагрузке (bootCount++)
+              LaunchedEffect(bootCount) {
+                  panel = Panel.None
+                  if (bootCount > 0) {
+                      phase = Phase.ShuttingDown
+                      delay(900)
+                  }
+                  phase = Phase.Off
+                  log.clear()
+                  progress = 0f
+                  delay(400)
+                  phase = Phase.Booting
+
+                  suspend fun step(text: String, value: Float) {
+                      log.add(text)
+                      progress = value
+                      delay(350)
+                  }
+
+                  step("Инициализация загрузчика…", 0.10f)
+                  step("Чтение архива (${formatSize(item.sizeBytes)})", 0.25f)
+
+                  val parsed: RomInfo? = try {
+                      withContext(Dispatchers.IO) { RomInspector.inspect(file) }
+                  } catch (e: CancellationException) {
+                      throw e
+                  } catch (e: Exception) {
+                      null
+                  }
+
+                  if (parsed == null) {
+                      log.add("Ошибка: не удалось прочитать архив")
+                      phase = Phase.Failed
+                      return@LaunchedEffect
+                  }
+
+                  info = parsed
+                  step("Записей в архиве: ${parsed.entryCount}", 0.45f)
+                  step(
+                      if (parsed.hasUpdateBinary) "Найден установщик (update-binary)" else "Установщик не найден, режим просмотра",
+                      0.55f,
+                  )
+                  step(
+                      if (parsed.hasBootImage || parsed.hasPayload) "Образы системы найдены" else "Образы системы не найдены",
+                      0.70f,
+                  )
+                  step(parsed.androidVersion?.let { "Android $it" } ?: "Версия Android не определена", 0.85f)
+                  step("Запуск системы…", 1.0f)
+                  phase = Phase.Ready
+              }
+
+              Scaffold(
+                  topBar = {
+                      TopAppBar(
+                          title = { Text(item.displayName, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                          actions = {
+                              Box {
+                                  IconButton(onClick = { menuOpen = true }) {
+                                      Icon(painterResource(R.drawable.ic_more_vert), contentDescription = "Меню")
+                                  }
+                                  DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                                      DropdownMenuItem(
+                                          text = { Text("Перезагрузить телефон") },
+                                          leadingIcon = {
+                                              Icon(painterResource(R.drawable.ic_restart), contentDescription = null)
+                                          },
+                                          onClick = {
+                                              menuOpen = false
+                                              bootCount++
+                                          },
+                                      )
+                                      DropdownMenuItem(
+                                          text = { Text("Выйти") },
+                                          leadingIcon = {
+                                              Icon(painterResource(R.drawable.ic_exit), contentDescription = null)
+                                          },
+                                          onClick = {
+                                              menuOpen = false
+                                              onExit()
+                                          },
+                                      )
+                                  }
+                              }
+                          },
+                      )
+                  },
+              ) { padding ->
+                  Column(
+                      modifier = Modifier
+                          .padding(padding)
+                          .fillMaxSize()
+                          .padding(horizontal = 24.dp, vertical = 8.dp),
+                      horizontalAlignment = Alignment.CenterHorizontally,
+                  ) {
+                      val frameShape = RoundedCornerShape(36.dp)
+                      Box(
+                          modifier = Modifier
+                              .weight(1f, fill = false)
+                              .aspectRatio(9f / 19f)
+                              .clip(frameShape)
+                              .background(Color.Black)
+                              .border(6.dp, MaterialTheme.colorScheme.outlineVariant, frameShape),
+                      ) {
+                          when (phase) {
+                              Phase.Off -> Unit
+                              Phase.ShuttingDown -> StatusScreen("Выключение…", showSpinner = true)
+                              Phase.Booting -> BootScreen(item.displayName, progress, log)
+                              Phase.Failed -> StatusScreen("Ошибка загрузки.\nПерезагрузите телефон из меню.", showSpinner = false)
+                              Phase.Ready -> HomeScreen(item, info, panel) { panel = it }
+                          }
+                      }
+                      Spacer(Modifier.height(12.dp))
+                      Text(
+                          text = "Режим симуляции: показывается содержимое архива, система Android из ZIP не запускается.",
+                          style = MaterialTheme.typography.bodySmall,
+                          color = MaterialTheme.colorScheme.onSurfaceVariant,
+                          textAlign = TextAlign.Center,
+                      )
+                  }
+              }
+          }
+
+          @Composable
+          private fun StatusScreen(text: String, showSpinner: Boolean) {
+              Column(
+                  modifier = Modifier.fillMaxSize().padding(24.dp),
+                  horizontalAlignment = Alignment.CenterHorizontally,
+                  verticalArrangement = Arrangement.Center,
+              ) {
+                  if (showSpinner) {
+                      CircularProgressIndicator(color = Color.White)
+                      Spacer(Modifier.height(16.dp))
+                  }
+                  Text(text, color = Color.White, textAlign = TextAlign.Center)
+              }
+          }
+
+          @Composable
+          private fun BootScreen(title: String, progress: Float, log: List<String>) {
+              val animated by animateFloatAsState(targetValue = progress, label = "boot-progress")
+              Column(
+                  modifier = Modifier.fillMaxSize().padding(24.dp),
+                  horizontalAlignment = Alignment.CenterHorizontally,
+                  verticalArrangement = Arrangement.Center,
+              ) {
+                  Icon(
+                      painter = painterResource(R.drawable.ic_phone),
+                      contentDescription = null,
+                      modifier = Modifier.size(72.dp),
+                      tint = Color.White,
+                  )
+                  Spacer(Modifier.height(16.dp))
+                  Text(
+                      text = title,
+                      color = Color.White,
+                      style = MaterialTheme.typography.titleMedium,
+                      maxLines = 2,
+                      overflow = TextOverflow.Ellipsis,
+                      textAlign = TextAlign.Center,
+                  )
+                  Spacer(Modifier.height(24.dp))
+                  LinearProgressIndicator(
+                      progress = { animated },
+                      modifier = Modifier.fillMaxWidth(),
+                      color = MaterialTheme.colorScheme.primary,
+                      trackColor = Color.White.copy(alpha = 0.2f),
+                  )
+                  Spacer(Modifier.height(16.dp))
+                  for (line in log.takeLast(6)) {
+                      Text(
+                          text = line,
+                          color = Color(0xFFB0B0B0),
+                          fontFamily = FontFamily.Monospace,
+                          fontSize = 11.sp,
+                          maxLines = 1,
+                          overflow = TextOverflow.Ellipsis,
+                          modifier = Modifier.fillMaxWidth(),
+                      )
+                  }
+              }
+          }
+
+          @Composable
+          private fun HomeScreen(
+              item: ImageItem,
+              info: RomInfo?,
+              panel: Panel,
+              onPanel: (Panel) -> Unit,
+          ) {
+              val colors = MaterialTheme.colorScheme
+              val timeFormat = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
+              val dateFormat = remember { SimpleDateFormat("EEEE, d MMMM", Locale.getDefault()) }
+              var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+              LaunchedEffect(Unit) {
+                  while (true) {
+                      now = System.currentTimeMillis()
+                      delay(1000)
+                  }
+              }
+
+              Box(
+                  modifier = Modifier
+                      .fillMaxSize()
+                      .background(Brush.verticalGradient(listOf(colors.primaryContainer, colors.tertiaryContainer))),
+              ) {
+                  Column(
+                      modifier = Modifier.fillMaxSize().padding(24.dp),
+                      horizontalAlignment = Alignment.CenterHorizontally,
+                  ) {
+                      Spacer(Modifier.height(32.dp))
+                      Text(
+                          text = timeFormat.format(Date(now)),
+                          fontSize = 56.sp,
+                          fontWeight = FontWeight.Light,
+                          color = colors.onPrimaryContainer,
+                      )
+                      Text(
+                          text = dateFormat.format(Date(now)),
+                          style = MaterialTheme.typography.bodyMedium,
+                          color = colors.onPrimaryContainer,
+                      )
+                      Spacer(Modifier.weight(1f))
+                      Text(
+                          text = item.displayName,
+                          style = MaterialTheme.typography.labelMedium,
+                          color = colors.onPrimaryContainer,
+                          maxLines = 2,
+                          overflow = TextOverflow.Ellipsis,
+                          textAlign = TextAlign.Center,
+                      )
+                      Spacer(Modifier.height(12.dp))
+                      Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+                          HomeTile("О телефоне", R.drawable.ic_info) { onPanel(Panel.About) }
+                          HomeTile("Файлы", R.drawable.ic_folder) { onPanel(Panel.Files) }
+                      }
+                      Spacer(Modifier.height(16.dp))
+                  }
+
+                  when (panel) {
+                      Panel.None -> Unit
+                      Panel.About -> PanelSheet("О телефоне", onClose = { onPanel(Panel.None) }) {
+                          AboutContent(item, info)
+                      }
+                      Panel.Files -> PanelSheet("Файлы", onClose = { onPanel(Panel.None) }) {
+                          FilesContent(info)
+                      }
+                  }
+              }
+          }
+
+          @Composable
+          private fun HomeTile(label: String, iconRes: Int, onClick: () -> Unit) {
+              val colors = MaterialTheme.colorScheme
+              Column(
+                  horizontalAlignment = Alignment.CenterHorizontally,
+                  modifier = Modifier
+                      .clip(RoundedCornerShape(20.dp))
+                      .clickable(onClick = onClick)
+                      .padding(8.dp),
+              ) {
+                  Box(
+                      modifier = Modifier
+                          .size(60.dp)
+                          .clip(RoundedCornerShape(20.dp))
+                          .background(colors.surface),
+                      contentAlignment = Alignment.Center,
+                  ) {
+                      Icon(painterResource(iconRes), contentDescription = null, tint = colors.primary)
+                  }
+                  Spacer(Modifier.height(6.dp))
+                  Text(label, style = MaterialTheme.typography.labelMedium, color = colors.onPrimaryContainer)
+              }
+          }
+
+          @Composable
+          private fun PanelSheet(title: String, onClose: () -> Unit, content: @Composable () -> Unit) {
+              Surface(
+                  modifier = Modifier.fillMaxSize().padding(top = 40.dp),
+                  shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+                  color = MaterialTheme.colorScheme.surface,
+              ) {
+                  Column(Modifier.fillMaxSize()) {
+                      Row(
+                          modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 4.dp, top = 8.dp),
+                          verticalAlignment = Alignment.CenterVertically,
+                      ) {
+                          Text(
+                              text = title,
+                              style = MaterialTheme.typography.titleLarge,
+                              modifier = Modifier.weight(1f),
+                          )
+                          IconButton(onClick = onClose) {
+                              Icon(painterResource(R.drawable.ic_close), contentDescription = "Закрыть")
+                          }
+                      }
+                      content()
+                  }
+              }
+          }
+
+          @Composable
+          private fun AboutContent(item: ImageItem, info: RomInfo?) {
+              fun yesNo(value: Boolean?) = when (value) {
+                  true -> "да"
+                  false -> "нет"
+                  null -> "—"
+              }
+
+              Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
+                  InfoRow("Тип", if (item.category == Category.ROM) "ROM" else "Прошивка")
+                  InfoRow("Файл", item.displayName)
+                  InfoRow("Размер", formatSize(item.sizeBytes))
+                  InfoRow("Производитель", info?.manufacturer ?: "—")
+                  InfoRow("Модель", info?.model ?: "—")
+                  InfoRow("Версия Android", info?.androidVersion ?: "—")
+                  InfoRow("Номер сборки", info?.buildId ?: "—")
+                  InfoRow("Установщик (update-binary)", yesNo(info?.hasUpdateBinary))
+                  InfoRow("payload.bin", yesNo(info?.hasPayload))
+                  InfoRow("Образ системы", yesNo(info?.hasSystemImage))
+                  InfoRow("Образ загрузки (boot.img)", yesNo(info?.hasBootImage))
+              }
+          }
+
+          @Composable
+          private fun InfoRow(label: String, value: String) {
+              Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp)) {
+                  Text(
+                      text = label,
+                      style = MaterialTheme.typography.labelSmall,
+                      color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  )
+                  Text(text = value, style = MaterialTheme.typography.bodyMedium)
+              }
+          }
+
+          @Composable
+          private fun FilesContent(info: RomInfo?) {
+              if (info == null) {
+                  Text("Нет данных", modifier = Modifier.padding(20.dp))
+                  return
+              }
+              LazyColumn(Modifier.fillMaxSize()) {
+                  items(info.entries) { name ->
+                      Text(
+                          text = name,
+                          fontFamily = FontFamily.Monospace,
+                          fontSize = 12.sp,
+                          modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 3.dp),
+                      )
+                  }
+                  item {
+                      val shown = info.entries.size
+                      val total = info.entryCount
+                      Text(
+                          text = if (shown < total) "Показано $shown из $total" else "Всего: $total",
+                          style = MaterialTheme.typography.labelSmall,
+                          color = MaterialTheme.colorScheme.onSurfaceVariant,
+                          modifier = Modifier.padding(20.dp),
+                      )
+                  }
+              }
+          }
+          POPEMU_EOF
+          mkdir -p "$(dirname 'app/src/main/java/com/popemulator/app/ui/theme/Theme.kt')"
+          cat > 'app/src/main/java/com/popemulator/app/ui/theme/Theme.kt' <<'POPEMU_EOF'
+          package com.popemulator.app.ui.theme
+
+          import android.os.Build
+          import androidx.compose.foundation.isSystemInDarkTheme
+          import androidx.compose.material3.MaterialTheme
+          import androidx.compose.material3.darkColorScheme
+          import androidx.compose.material3.dynamicDarkColorScheme
+          import androidx.compose.material3.dynamicLightColorScheme
+          import androidx.compose.material3.lightColorScheme
+          import androidx.compose.runtime.Composable
+          import androidx.compose.ui.platform.LocalContext
+
+          /** Material You (Material 3): цвета берутся из обоев на Android 12+, иначе базовая палитра M3. */
+          @Composable
+          fun PopEmulatorTheme(
+              darkTheme: Boolean = isSystemInDarkTheme(),
+              content: @Composable () -> Unit,
+          ) {
+              val context = LocalContext.current
+              val colorScheme = when {
+                  Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ->
+                      if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+                  darkTheme -> darkColorScheme()
+                  else -> lightColorScheme()
+              }
+              MaterialTheme(colorScheme = colorScheme, content = content)
+          }
+          POPEMU_EOF
+
+      - name: Write SVG icons
+        shell: bash
+        run: |
+          mkdir -p "$(dirname 'design/svg/ic_add.svg')"
+          cat > 'design/svg/ic_add.svg' <<'POPEMU_EOF'
+          <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+            <path fill="#1D1B20" d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/>
+          </svg>
+          POPEMU_EOF
+          mkdir -p "$(dirname 'design/svg/ic_close.svg')"
+          cat > 'design/svg/ic_close.svg' <<'POPEMU_EOF'
+          <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+            <path fill="#1D1B20" d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/>
+          </svg>
+          POPEMU_EOF
+          mkdir -p "$(dirname 'design/svg/ic_delete.svg')"
+          cat > 'design/svg/ic_delete.svg' <<'POPEMU_EOF'
+          <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+            <path fill="#1D1B20" d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/>
+          </svg>
+          POPEMU_EOF
+          mkdir -p "$(dirname 'design/svg/ic_exit.svg')"
+          cat > 'design/svg/ic_exit.svg' <<'POPEMU_EOF'
+          <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+            <path fill="#1D1B20" d="M10.09 15.59L11.5 17l5-5-5-5-1.41 1.41L12.67 11H3v2h9.67l-2.58 2.59zM19 3H5c-1.11 0-2 .9-2 2v4h2V5h14v14H5v-4H3v4c0 1.1.89 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2z"/>
+          </svg>
+          POPEMU_EOF
+          mkdir -p "$(dirname 'design/svg/ic_firmware.svg')"
+          cat > 'design/svg/ic_firmware.svg' <<'POPEMU_EOF'
+          <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+            <path fill="#1D1B20" d="M15 9H9v6h6V9zm-2 4h-2v-2h2v2zm8-2V9h-2V7c0-1.1-.9-2-2-2h-2V3h-2v2h-2V3H9v2H7c-1.1 0-2 .9-2 2v2H3v2h2v2H3v2h2v2c0 1.1.9 2 2 2h2v2h2v-2h2v2h2v-2h2c1.1 0 2-.9 2-2v-2h2v-2h-2v-2h2zm-4 6H7V7h10v10z"/>
+          </svg>
+          POPEMU_EOF
+          mkdir -p "$(dirname 'design/svg/ic_folder.svg')"
+          cat > 'design/svg/ic_folder.svg' <<'POPEMU_EOF'
+          <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+            <path fill="#1D1B20" d="M10 4H4c-1.1 0-1.99.9-1.99 2L2 18c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z"/>
+          </svg>
+          POPEMU_EOF
+          mkdir -p "$(dirname 'design/svg/ic_info.svg')"
+          cat > 'design/svg/ic_info.svg' <<'POPEMU_EOF'
+          <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+            <path fill="#1D1B20" d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 15h-2v-6h2v6zm0-8h-2V7h2v2z"/>
+          </svg>
+          POPEMU_EOF
+          mkdir -p "$(dirname 'design/svg/ic_more_vert.svg')"
+          cat > 'design/svg/ic_more_vert.svg' <<'POPEMU_EOF'
+          <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+            <path fill="#1D1B20" d="M12 8c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2zm0 2c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm0 6c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2z"/>
+          </svg>
+          POPEMU_EOF
+          mkdir -p "$(dirname 'design/svg/ic_phone.svg')"
+          cat > 'design/svg/ic_phone.svg' <<'POPEMU_EOF'
+          <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+            <path fill="#1D1B20" d="M17 1.01L7 1c-1.1 0-2 .9-2 2v18c0 1.1.9 2 2 2h10c1.1 0 2-.9 2-2V3c0-1.1-.9-1.99-2-1.99zM17 19H7V5h10v14z"/>
+          </svg>
+          POPEMU_EOF
+          mkdir -p "$(dirname 'design/svg/ic_restart.svg')"
+          cat > 'design/svg/ic_restart.svg' <<'POPEMU_EOF'
+          <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+            <path fill="#1D1B20" d="M12 5V2L8 6l4 4V7c3.31 0 6 2.69 6 6 0 2.97-2.17 5.43-5 5.91v2.02c3.95-.49 7-3.85 7-7.93 0-4.42-3.58-8-8-8zm-6 8c0-1.65.67-3.15 1.76-4.24L6.34 7.34C4.9 8.79 4 10.79 4 13c0 4.08 3.05 7.44 7 7.93v-2.02c-2.83-.48-5-2.94-5-5.91z"/>
+          </svg>
+          POPEMU_EOF
+          mkdir -p "$(dirname 'design/svg/ic_rom.svg')"
+          cat > 'design/svg/ic_rom.svg' <<'POPEMU_EOF'
+          <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+            <path fill="#1D1B20" d="M14 2H6c-1.1 0-1.99.9-1.99 2L4 20c0 1.1.89 2 1.99 2H18c1.1 0 2-.9 2-2V8l-6-6zm2 16H8v-2h8v2zm0-4H8v-2h8v2zm-3-5V3.5L18.5 9H13z"/>
+          </svg>
+          POPEMU_EOF
+
+      - name: Accept Android SDK licenses
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+
+      - name: Build debug APK
+        run: gradle assembleDebug --stacktrace
+
+      - name: Prepare APK
+        run: |
+          mkdir -p dist
+          cp app/build/outputs/apk/debug/app-debug.apk dist/PopEmulator-debug.apk
+          ls -la dist
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: PopEmulator-debug-apk
+          path: dist/PopEmulator-debug.apk
+          if-no-files-found: error
+
+      - name: Attach APK to GitHub Release (tags v*)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/PopEmulator-debug.apk
